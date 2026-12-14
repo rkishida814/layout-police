@@ -2,6 +2,7 @@
 
 座標はすべて PDF の pt（左上原点）。u はページ幅の 1/1000 で、しきい値の単位に使う。
 """
+import re
 import math
 from collections import Counter
 
@@ -100,6 +101,9 @@ def _raw_lines(pg, boxes):
             first = vis[0][0]
             # 行頭の記号（箇条書きの点など）の後ろ、本文の始まり
             body = next((c for c, _ in vis[1:] if c["c"] not in BULLETS), None) if first["c"] in BULLETS else None
+            enum = None
+            if body is None:
+                body, enum = _enum_body(vis)
             lines.append(dict(
                 box=[first["bbox"][0], min(s["bbox"][1] for _, s in vis),
                      vis[-1][0]["bbox"][2], max(s["bbox"][3] for _, s in vis)],
@@ -108,7 +112,8 @@ def _raw_lines(pg, boxes):
                 color=vis[0][1]["color"],
                 block=b["number"],
                 wide_start=_is_wide(first["c"]),
-                body_x0=body["bbox"][0] if body else None))
+                body_x0=body["bbox"][0] if body else None,
+                enum=enum))
     # 同じ行が別々のテキストボックスに分かれているもの（見出しの継ぎ足しなど）をつなぐ
     lines.sort(key=lambda l: (round(l["box"][1]), l["box"][0]))
     out = []
@@ -141,6 +146,25 @@ def _tidy(s):
     """和文の文字の間に入る余計な空白（Mac の PDF に多い）を除く。表示用。"""
     import re
     return re.sub(r"(?<=[^\x00-\x7f]) +(?=[^\x00-\x7f]|[,.])", "", s).strip()
+
+
+_ENUM = re.compile(r"(?:[a-zA-Z]|\d{1,2}|[ア-ン]|[①-⑳])[.)．）]|[(（](?:[a-zA-Z]|\d{1,2})[)）]|[①-⑳]")
+
+
+def _enum_body(vis):
+    """行頭の番号・記号（「a.」「1.」「(1)」「①」など）と、その後ろの本文の始まりの文字。
+    番号のすぐ後ろに空きがあるもの（「1.5 mm」「e.g.」は番号とみなさない）だけ。返り値は (本文の文字, 番号の種類)。"""
+    head = "".join(c["c"] for c, _ in vis[:4])
+    m = _ENUM.match(head)
+    if not m or len(vis) <= m.end():
+        return None, None
+    last, nxt = vis[m.end() - 1][0], vis[m.end()][0]
+    size = vis[0][1]["size"]
+    if nxt["bbox"][0] - last["bbox"][2] < 0.15 * size:
+        return None, None
+    lab = m.group(0)
+    kind = "数字" if any(ch.isdigit() for ch in lab) else "丸数字" if lab[0] in "①②③④⑤⑥⑦⑧⑨⑩" else "記号"
+    return nxt, kind + lab[-1]
 
 
 BULLETS = set("•●○◦・▪■□◆◇▶►‣-–—※☑✓✔*→⇒")

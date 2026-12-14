@@ -427,6 +427,51 @@ def check(pg, els):
                                      ("v", l["x0"], l["y0"], l["y1"], "bad")], [t]))
             body = None  # 1つの点につき1回だけ指摘する
 
+    # R2i 番号・記号の付いた行（「a.」「1.」「・」など）が段落をまたいで並ぶとき、記号の位置は揃っているのに、
+    # 記号の後ろの文字の始まりがわずかにずれている（記号の後ろの空白の幅が、後ろの文字が和文か欧文かで変わるなど）
+    items = []
+    for t in texts:
+        if t.align in ("center", "right"):
+            continue
+        for l in t.lines:
+            if l.get("body_x0") is not None:
+                items.append((l, t))
+    groups = []
+    for l, t in sorted(items, key=lambda it: it[0]["x0"]):
+        kind = l.get("enum") or "点"
+        for g in groups:
+            r = g[0][0]
+            if (g[0][0].get("enum") or "点") == kind and abs(l["x0"] - r["x0"]) <= EPS and abs(l["size"] - r["size"]) < 0.6:
+                g.append((l, t))
+                break
+        else:
+            groups.append([(l, t)])
+    for g in groups:
+        if len(g) < 3:
+            continue
+        size = g[0][0]["size"]
+        tol, near = max(EPS, 0.06 * size), min(NEAR, 0.5 * size)
+        sub = []
+        for l, t in sorted(g, key=lambda it: it[0]["body_x0"]):
+            if sub and l["body_x0"] - sub[-1][-1][0]["body_x0"] < near:
+                sub[-1].append((l, t))
+            else:
+                sub.append([(l, t)])
+        for s_ in sub:
+            v = [l["body_x0"] for l, _ in s_]
+            if len(s_) < 3 or max(v) - min(v) <= tol:
+                continue
+            # 最も多い位置を基準にし、そこから外れた行を指摘する
+            ref = max(v, key=lambda x: sum(abs(y - x) <= tol for y in v))
+            bad = [(l, t) for l, t in s_ if abs(l["body_x0"] - ref) > tol]
+            d = max(abs(l["body_x0"] - ref) for l, _ in bad)
+            what = "番号" if g[0][0].get("enum") else "箇条書きの点"
+            F.append(Finding("R2i", f"{what}の後ろの文字の始まりがわずかにずれている（{len(bad)}/{len(s_)} 行、最大 {mm(d)}）："
+                             + "、".join(_name(t) for _, t in bad[:3]) + ("ほか" if len(bad) > 3 else ""),
+                             d, [("v", ref, l["y0"], l["y1"], "ref") for l, _ in s_ if abs(l["body_x0"] - ref) <= tol][:1]
+                             + [("v", l["body_x0"], l["y0"], l["y1"], "bad") for l, _ in bad],
+                             list(dict.fromkeys(t for _, t in bad))))
+
     # R5 繰り返す部品の一貫性：見出しの記号と文字の間隔、並んだ画像の大きさ
     gaps = [(m, h, h.lines[0]["x0"] - m.x1) for m, h in pg.marker_pairs]
     if len(gaps) >= 2:
